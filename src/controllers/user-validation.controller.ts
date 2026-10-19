@@ -442,7 +442,7 @@ export class UserValidationController {
       message: 'Success!',
     });
   }
-    @get('/decodeRefreshAndAccessToken')
+  @get('/decodeRefreshAndAccessToken')
   decodeRefreshAndAccessToken(
     @inject(RestBindings.Http.REQUEST) request: Request,
   ): object {
