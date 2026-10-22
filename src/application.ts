@@ -1,13 +1,14 @@
 import {BootMixin} from '@loopback/boot';
 import {ApplicationConfig} from '@loopback/core';
+import {RepositoryMixin} from '@loopback/repository';
+import {RestApplication} from '@loopback/rest';
 import {
   RestExplorerBindings,
   RestExplorerComponent,
 } from '@loopback/rest-explorer';
-import {RepositoryMixin} from '@loopback/repository';
-import {RestApplication} from '@loopback/rest';
 import {ServiceMixin} from '@loopback/service-proxy';
 import path from 'path';
+import {jwtAuthMiddleware} from './middleware/jwt-auth.middleware';
 import {MySequence} from './sequence';
 
 export {ApplicationConfig};
@@ -20,6 +21,9 @@ export class IrcmsNodeProdLb4Application extends BootMixin(
 
     // Set up the custom sequence
     this.sequence(MySequence);
+
+    // Register JWT authentication middleware
+    this.middleware(jwtAuthMiddleware);
 
     // Set up default home page
     this.static('/', path.join(__dirname, '../public'));

@@ -177,6 +177,9 @@ export class UserValidationController {
     });
 
     const refreshToken = jwt.sign(payload, secret, {
+      issuer: 'cris.org.in',
+      subject: 'token id generate',
+      audience: 'portal access token generate',
       expiresIn: '60d',
     });
 
@@ -190,6 +193,7 @@ export class UserValidationController {
       refreshToken,
       sysDate: now.toISOString(),
       ipAddress,
+      deviceId: getmac.default(),
       validFlag: 'Y',
     });
 
@@ -250,14 +254,30 @@ export class UserValidationController {
     }
 
     try {
-      jwt.verify(refreshToken, secret);
+      jwt.verify(refreshToken, secret, {
+        issuer: 'cris.org.in',
+        subject: 'token id generate',
+        audience: 'portal access token generate',
+      });
     } catch {
       return this.response.status(401).send({
         message: 'Invalid or expired refresh token.',
       });
     }
 
-    const user = await this.genUserLoginsRepository.findById(userId);
+    // const user = await this.genUserLoginsRepository.findById(userId);
+    const users = await this.genUserLoginsRepository.find({
+      where: {userId},
+      limit: 1,
+    });
+
+    if (users.length === 0) {
+      return this.response.status(401).send({
+        message: 'Invalid UserId!',
+      });
+    }
+
+    const user = users[0];
 
     const now = new Date();
     const payload = {
