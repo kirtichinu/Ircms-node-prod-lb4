@@ -4,11 +4,9 @@ import {juggler} from '@loopback/repository';
 const config = {
   name: 'ircmsDs',
   connector: 'postgresql',
-  url: process.env.DB_URL,
+  // url: process.env.DB_URL,
   host: process.env.DB_HOST,
-  port: process.env.DB_PORT
-    ? Number(process.env.DB_PORT)
-    : undefined,
+  port: process.env.DB_PORT ? Number(process.env.DB_PORT) : undefined,
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
@@ -19,8 +17,10 @@ const config = {
 // gracefully. The `stop()` method is inherited from `juggler.DataSource`.
 // Learn more at https://loopback.io/doc/en/lb4/Life-cycle.html
 @lifeCycleObserver('datasource')
-export class IrcmsDsDataSource extends juggler.DataSource
-  implements LifeCycleObserver {
+export class IrcmsDsDataSource
+  extends juggler.DataSource
+  implements LifeCycleObserver
+{
   static dataSourceName = 'ircmsDs';
   static readonly defaultConfig = config;
 
@@ -28,6 +28,22 @@ export class IrcmsDsDataSource extends juggler.DataSource
     @inject('datasources.config.ircmsDs', {optional: true})
     dsConfig: object = config,
   ) {
+    console.log('DB config diagnostic:', {
+      hostMatchesUrl: (() => {
+        const host = (dsConfig as {host?: string}).host;
+        const url = (dsConfig as {url?: string}).url;
+
+        if (typeof url !== 'string' || !url) {
+          return 'no URL';
+        }
+
+        try {
+          return new URL(url).hostname === host;
+        } catch {
+          return 'URL format not recognized';
+        }
+      })(),
+    });
     super(dsConfig);
   }
 }

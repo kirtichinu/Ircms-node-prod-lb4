@@ -6,19 +6,50 @@ import {Entity, model, property} from '@loopback/repository';
 
 @model({settings: {postgresql: {schema: 'ircms', table: 'emp_pref_m'}}})
 export class EmpPrefM extends Entity {
-  @property({type: 'string', id: true, postgresql: {columnName: 'emp_id', dataType: 'character varying', dataLength: 20}})
+  @property({
+    type: 'string',
+    id: true,
+    postgresql: {
+      columnName: 'emp_id',
+      dataType: 'character varying',
+      dataLength: 20,
+    },
+  })
   empId: string;
 
-  @property({type: 'number', postgresql: {columnName: 'pref_no', dataType: 'numeric'}})
+  @property({
+    type: 'number',
+    postgresql: {columnName: 'pref_no', dataType: 'numeric'},
+  })
   prefNo?: number;
 
-  @property({type: 'string', postgresql: {columnName: 'lctn_code', dataType: 'character varying', dataLength: 10}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'lctn_code',
+      dataType: 'character varying',
+      dataLength: 10,
+    },
+  })
   lctnCode?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'update_time', dataType: 'timestamp without time zone'}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'update_time',
+      dataType: 'timestamp without time zone',
+    },
+  })
   updateTime?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'update_user', dataType: 'character varying', dataLength: 15}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'update_user',
+      dataType: 'character varying',
+      dataLength: 15,
+    },
+  })
   updateUser?: string;
 
   constructor(data?: Partial<EmpPrefM>) {

@@ -43,17 +43,33 @@ const CONFIG = {
 // Type mapping: LB3 property.type -> LB4 @property type
 // ---------------------------------------------------------------------------
 function mapType(lb3Type) {
-  if (typeof lb3Type !== 'string') return {lb4: 'string', warn: `non-string type: ${JSON.stringify(lb3Type)}`};
+  if (typeof lb3Type !== 'string')
+    return {lb4: 'string', warn: `non-string type: ${JSON.stringify(lb3Type)}`};
   switch (lb3Type.toLowerCase()) {
-    case 'string': return {lb4: 'string'};
-    case 'number': return {lb4: 'number'};
-    case 'date': return {lb4: 'date'};
-    case 'boolean': return {lb4: 'boolean'};
-    case 'buffer': return {lb4: 'buffer'};
-    case 'object': return {lb4: 'object'};
-    case 'array': return {lb4: 'array', itemType: 'any'};
-    case 'geopoint': return {lb4: 'object', warn: 'GeoPoint has no direct LB4 equivalent -- review manually'};
-    default: return {lb4: 'string', warn: `unrecognized LB3 type "${lb3Type}", defaulted to string -- review manually`};
+    case 'string':
+      return {lb4: 'string'};
+    case 'number':
+      return {lb4: 'number'};
+    case 'date':
+      return {lb4: 'date'};
+    case 'boolean':
+      return {lb4: 'boolean'};
+    case 'buffer':
+      return {lb4: 'buffer'};
+    case 'object':
+      return {lb4: 'object'};
+    case 'array':
+      return {lb4: 'array', itemType: 'any'};
+    case 'geopoint':
+      return {
+        lb4: 'object',
+        warn: 'GeoPoint has no direct LB4 equivalent -- review manually',
+      };
+    default:
+      return {
+        lb4: 'string',
+        warn: `unrecognized LB3 type "${lb3Type}", defaulted to string -- review manually`,
+      };
   }
 }
 
@@ -104,11 +120,15 @@ function generatePropertyDecorator(propName, propDef, isIdField) {
 
   const optional = !propDef.required && !isIdField ? '?' : '';
   const tsType =
-    lb4Type === 'buffer' ? 'Buffer' :
-    lb4Type === 'date' ? 'string' :
-    lb4Type === 'object' ? 'object' :
-    lb4Type === 'array' ? 'any[]' :
-    lb4Type;
+    lb4Type === 'buffer'
+      ? 'Buffer'
+      : lb4Type === 'date'
+        ? 'string'
+        : lb4Type === 'object'
+          ? 'object'
+          : lb4Type === 'array'
+            ? 'any[]'
+            : lb4Type;
 
   const lines = [];
   if (warn) lines.push(`  // TODO: ${warn}`);
@@ -132,11 +152,14 @@ function generateModelFile(jsonName, def, warnings) {
   const primaryIdProp = idProps[0]; // first id prop used as the TS-level id, even if composite
 
   const propertyBlocks = propNames
-    .map(p => generatePropertyDecorator(p, def.properties[p], p === primaryIdProp))
+    .map(p =>
+      generatePropertyDecorator(p, def.properties[p], p === primaryIdProp),
+    )
     .join('\n\n');
 
   const settingsParts = [];
-  if (def.name && def.name !== className) settingsParts.push(`name: '${def.name}'`);
+  if (def.name && def.name !== className)
+    settingsParts.push(`name: '${def.name}'`);
   const pgTable = def.postgresql;
   let settingsStr = '';
   if (pgTable && (pgTable.schema || pgTable.table)) {
@@ -148,12 +171,13 @@ function generateModelFile(jsonName, def, warnings) {
   }
   if (settingsParts.length) settingsStr = `{${settingsParts.join(', ')}}`;
 
-  const compositeComment = idProps.length > 1
-    ? `// WARNING: composite primary key in LB3 (${idProps.join(', ')}).\n` +
-      `// DefaultCrudRepository only supports a single id. Using "${primaryIdProp}" as the\n` +
-      `// TS/repository id below is almost certainly WRONG for this table -- see chat for\n` +
-      `// the 3 resolution options (add synthetic PK / drop id-based CRUD / confirm true unique key).\n`
-    : '';
+  const compositeComment =
+    idProps.length > 1
+      ? `// WARNING: composite primary key in LB3 (${idProps.join(', ')}).\n` +
+        `// DefaultCrudRepository only supports a single id. Using "${primaryIdProp}" as the\n` +
+        `// TS/repository id below is almost certainly WRONG for this table -- see chat for\n` +
+        `// the 3 resolution options (add synthetic PK / drop id-based CRUD / confirm true unique key).\n`
+      : '';
 
   return `${compositeComment}import {Entity, model, property} from '@loopback/repository';
 
@@ -169,7 +193,8 @@ ${propertyBlocks}
 }
 
 function generateRepositoryFile(className) {
-  const {dataSourceClassName, dataSourceBindingKey, dataSourceImportPath} = CONFIG;
+  const {dataSourceClassName, dataSourceBindingKey, dataSourceImportPath} =
+    CONFIG;
   return `import {DefaultCrudRepository} from '@loopback/repository';
 import {inject} from '@loopback/core';
 import {${dataSourceClassName}} from '${dataSourceImportPath}';
@@ -190,7 +215,9 @@ export class ${className}Repository extends DefaultCrudRepository<
 // Main
 // ---------------------------------------------------------------------------
 function main() {
-  const files = fs.readdirSync(CONFIG.lb3ModelsDir).filter(f => f.endsWith('.json'));
+  const files = fs
+    .readdirSync(CONFIG.lb3ModelsDir)
+    .filter(f => f.endsWith('.json'));
 
   fs.mkdirSync(CONFIG.outModelsDir, {recursive: true});
   fs.mkdirSync(CONFIG.outRepositoriesDir, {recursive: true});
@@ -220,19 +247,31 @@ function main() {
     const kebabName = toKebabCase(className);
 
     const modelPath = path.join(CONFIG.outModelsDir, `${kebabName}.model.ts`);
-    const repoPath = path.join(CONFIG.outRepositoriesDir, `${kebabName}.repository.ts`);
+    const repoPath = path.join(
+      CONFIG.outRepositoriesDir,
+      `${kebabName}.repository.ts`,
+    );
 
     if (fs.existsSync(modelPath)) {
-      skippedExisting.push(`${kebabName}.model.ts (already exists, not overwritten)`);
+      skippedExisting.push(
+        `${kebabName}.model.ts (already exists, not overwritten)`,
+      );
     } else {
-      fs.writeFileSync(modelPath, generateModelFile(file.replace('.json', ''), def, warnings));
+      fs.writeFileSync(
+        modelPath,
+        generateModelFile(file.replace('.json', ''), def, warnings),
+      );
       generated.push(modelPath);
     }
 
-    const idProps = Object.keys(properties).filter(p => properties[p].id === true);
+    const idProps = Object.keys(properties).filter(
+      p => properties[p].id === true,
+    );
     if (idProps.length === 1) {
       if (fs.existsSync(repoPath)) {
-        skippedExisting.push(`${kebabName}.repository.ts (already exists, not overwritten)`);
+        skippedExisting.push(
+          `${kebabName}.repository.ts (already exists, not overwritten)`,
+        );
       } else {
         fs.writeFileSync(repoPath, generateRepositoryFile(className));
         generated.push(repoPath);
@@ -252,26 +291,34 @@ function main() {
   }
 
   if (controllerOnly.length) {
-    console.log(`--- Controller-only models (no properties, need hand-written Controller) ---`);
+    console.log(
+      `--- Controller-only models (no properties, need hand-written Controller) ---`,
+    );
     controllerOnly.forEach(n => console.log(`  ${n}`));
     console.log('');
   }
 
   if (warnings.composite.length) {
     console.log(`--- !! COMPOSITE PRIMARY KEYS -- resolve manually !! ---`);
-    warnings.composite.forEach(w => console.log(`  ${w.name}: [${w.ids.join(', ')}]`));
+    warnings.composite.forEach(w =>
+      console.log(`  ${w.name}: [${w.ids.join(', ')}]`),
+    );
     console.log('');
   }
 
   if (warnings.noId.length) {
-    console.log(`--- Models with NO id property at all (check original JSON) ---`);
+    console.log(
+      `--- Models with NO id property at all (check original JSON) ---`,
+    );
     warnings.noId.forEach(n => console.log(`  ${n}`));
     console.log('');
   }
 
   console.log(`Next steps:`);
   console.log(`  1. Review the composite-key and controller-only lists above.`);
-  console.log(`  2. Create/update src/models/index.ts and src/repositories/index.ts to export the new files.`);
+  console.log(
+    `  2. Create/update src/models/index.ts and src/repositories/index.ts to export the new files.`,
+  );
   console.log(`  3. Run "npm run build" and fix any type errors.`);
 }
 

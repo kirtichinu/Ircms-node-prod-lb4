@@ -7,9 +7,7 @@ export class TokenMRepository extends DefaultCrudRepository<
   TokenM,
   typeof TokenM.prototype.userid
 > {
-  constructor(
-    @inject('datasources.ircmsDs') dataSource: IrcmsDsDataSource,
-  ) {
+  constructor(@inject('datasources.ircmsDs') dataSource: IrcmsDsDataSource) {
     super(TokenM, dataSource);
   }
 }

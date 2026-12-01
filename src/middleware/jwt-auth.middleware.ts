@@ -1,17 +1,15 @@
-
-import {Middleware, Request, Response} from '@loopback/rest';
+import {Middleware, Request} from '@loopback/rest';
 import {verifyAccessToken} from './access-token';
+import {checkUrlAccess} from './url-access-auth';
 
 const PUBLIC_ROUTES = new Set([
   '/ping',
   '/userValidationJwt',
+
   '/generateATFromRT',
 ]);
 
-export const jwtAuthMiddleware: Middleware = async (
-  middlewareCtx,
-  next,
-) => {
+export const jwtAuthMiddleware: Middleware = async (middlewareCtx, next) => {
   const {request, response} = middlewareCtx;
   const path = request.path;
 
@@ -39,9 +37,16 @@ export const jwtAuthMiddleware: Middleware = async (
       return;
     }
 
+    if (!checkUrlAccess(path, payload)) {
+      response.status(403).send({
+        error: {message: 'You are not authorized to access this resource.'},
+      });
+      return;
+    }
+
     (request as Request & {user?: typeof payload}).user = payload;
 
-    return next();
+    return await next();
   } catch {
     response.status(401).send({
       error: {message: 'Invalid or expired access token.'},

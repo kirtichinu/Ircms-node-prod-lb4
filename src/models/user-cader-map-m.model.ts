@@ -6,13 +6,37 @@ import {Entity, model, property} from '@loopback/repository';
 
 @model({settings: {postgresql: {schema: 'ircms', table: 'user_cader_map_m'}}})
 export class UserCaderMapM extends Entity {
-  @property({type: 'string', id: true, required: true, postgresql: {columnName: 'user_id', dataType: 'character varying', dataLength: 15}})
+  @property({
+    type: 'string',
+    id: true,
+    required: true,
+    postgresql: {
+      columnName: 'user_id',
+      dataType: 'character varying',
+      dataLength: 15,
+    },
+  })
   userId: string;
 
-  @property({type: 'string', required: true, postgresql: {columnName: 'cadre', dataType: 'character varying', dataLength: 10}})
+  @property({
+    type: 'string',
+    required: true,
+    postgresql: {
+      columnName: 'cadre',
+      dataType: 'character varying',
+      dataLength: 10,
+    },
+  })
   cadre: string;
 
-  @property({type: 'string', postgresql: {columnName: 'enble_flag', dataType: 'character', dataLength: 1}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'enble_flag',
+      dataType: 'character',
+      dataLength: 1,
+    },
+  })
   enbleFlag?: string;
 
   constructor(data?: Partial<UserCaderMapM>) {

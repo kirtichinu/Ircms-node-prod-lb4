@@ -93,11 +93,10 @@ const switched = [];
 const skipped = [];
 const problems = [];
 
-for (
-  const f of fs.readdirSync(MODELS)
-    .filter(x => x.endsWith('.model.ts'))
-    .sort()
-) {
+for (const f of fs
+  .readdirSync(MODELS)
+  .filter(x => x.endsWith('.model.ts'))
+  .sort()) {
   const modelText = fs.readFileSync(path.join(MODELS, f), 'utf8');
 
   if (!/composite primary key/i.test(modelText)) {
@@ -106,15 +105,11 @@ for (
 
   const base = f.replace(/\.model\.ts$/, '');
 
-  const cls = (
-    modelText.match(/export class (\w+) extends Entity/) || []
-  )[1];
+  const cls = (modelText.match(/export class (\w+) extends Entity/) || [])[1];
 
-  const idProp = (
-    modelText.match(
-      /@property\(\{[^\n]*?\bid:\s*true[^\n]*\}\)\s*\n\s*(\w+)\??:/,
-    ) || []
-  )[1];
+  const idProp = (modelText.match(
+    /@property\(\{[^\n]*?\bid:\s*true[^\n]*\}\)\s*\n\s*(\w+)\??:/,
+  ) || [])[1];
 
   if (!cls || !idProp) {
     problems.push(`${f}: could not find class name or ID property`);
@@ -204,25 +199,18 @@ export class ${repoCls} extends CompositeKeyRepository<
   }
 }
 
-if (
-  newExports.length ||
-  !indexTxt.includes('composite-key.repository')
-) {
+if (newExports.length || !indexTxt.includes('composite-key.repository')) {
   const additions = [];
 
   if (!indexTxt.includes('composite-key.repository')) {
-    additions.push(
-      "export * from './composite-key.repository';",
-    );
+    additions.push("export * from './composite-key.repository';");
   }
 
   additions.push(...newExports);
 
   write(
     indexFile,
-    indexTxt.replace(/\n*$/, '\n') +
-      additions.join('\n') +
-      '\n',
+    indexTxt.replace(/\n*$/, '\n') + additions.join('\n') + '\n',
   );
 }
 

@@ -1,4 +1,5 @@
 import {inject} from '@loopback/core';
+import {IsolationLevel, juggler} from '@loopback/repository';
 import {
   get,
   HttpErrors,
@@ -45,12 +46,24 @@ export class UserValidationController {
     @inject('repositories.UsrLoginDetailsTRepository')
     private usrLoginDetailsTRepository: UsrLoginDetailsTRepository,
 
+    @inject('datasources.ircmsDs')
+    private dataSource: juggler.DataSource,
+
     @inject(RestBindings.Http.REQUEST)
     private request: Request,
 
     @inject(RestBindings.Http.RESPONSE)
     private response: Response,
   ) { }
+
+
+  @post('/userValidation')
+  async userValidation(): Promise<void> {
+    this.response.status(400).send({
+      message: 'This service is not in Use!',
+    });
+  }
+
 
   @post('/userValidationJwt')
   async userValidationJwt(
@@ -69,7 +82,10 @@ export class UserValidationController {
         },
       },
     })
-    credentials: {userId: string; userPswd: string},
+    credentials: {
+      userId: string;
+      userPswd: string;
+    },
   ): Promise<object | void> {
     let userId = credentials.userId?.trim();
     const userPswd = credentials.userPswd;
@@ -83,7 +99,7 @@ export class UserValidationController {
     if (userPswd.length < 6) {
       return this.response.status(400).send({
         // eslint-disable-next-line @typescript-eslint/naming-convention
-        message_2065: 'Password must contain at least 6 characters.',
+        message_2065: `Password must be at least of length 6 characters. Provided is of length(${userPswd.length})!`,
       });
     }
 
@@ -109,9 +125,7 @@ export class UserValidationController {
     }
 
     // Retains the legacy password format for existing accounts.
-    const hashedPassword = createHash('sha1')
-      .update(userPswd)
-      .digest('base64');
+    const hashedPassword = createHash('sha1').update(userPswd).digest('base64');
 
     const users = await this.genUserLoginsRepository.find({
       where: {userId, userPswd: hashedPassword},
@@ -184,25 +198,39 @@ export class UserValidationController {
     });
 
     const ipAddress =
-      this.request.ip ??
-      this.request.socket?.remoteAddress ??
-      'unknown';
+      this.request.ip ?? this.request.socket?.remoteAddress ?? 'unknown';
 
-    await this.refreshTokenMRepository.create({
-      userId,
-      refreshToken,
-      sysDate: now.toISOString(),
-      ipAddress,
-      deviceId: getmac.default(),
-      validFlag: 'Y',
+    const tx = await this.dataSource.beginTransaction({
+      isolationLevel: IsolationLevel.READ_COMMITTED,
     });
 
-    await this.usrLoginDetailsTRepository.create({
-      userId,
-      loginTime: now.toISOString(),
-      ipAddr: ipAddress,
-    });
+    try {
+      await this.refreshTokenMRepository.create(
+        {
+          userId,
+          refreshToken,
+          sysDate: now.toISOString(),
+          ipAddress,
+          deviceId: getmac.default(),
+          validFlag: 'Y',
+        },
+        {transaction: tx},
+      );
 
+      await this.usrLoginDetailsTRepository.create(
+        {
+          userId,
+          loginTime: now.toISOString(),
+          ipAddr: ipAddress,
+        },
+        {transaction: tx},
+      );
+
+      await tx.commit();
+    } catch (error) {
+      await tx.rollback();
+      throw error;
+    }
     return this.response.status(200).send({
       accessToken,
       refreshToken,
@@ -226,7 +254,10 @@ export class UserValidationController {
         },
       },
     })
-    credentials: {userId: string; refreshToken: string},
+    credentials: {
+      userId: string;
+      refreshToken: string;
+    },
   ): Promise<object | void> {
     const userId = credentials.userId?.trim();
     const refreshToken = credentials.refreshToken;
@@ -280,13 +311,17 @@ export class UserValidationController {
     const user = users[0];
 
     const now = new Date();
-    const payload = {
+    const currentDateTime = `${now.getFullYear()}-${String(
+      now.getMonth() + 1,
+    ).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${now.getHours()}:${String(
+      now.getMinutes(),
+    ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`; const payload = {
       userid: userId,
       userType: user.userType,
       location: user.lctnSlno,
       cadre: user.deptSlno,
-      intime: now.toISOString(),
-      remaks: `${userId} last logged-in on ${now.toISOString()}`,
+      intime: currentDateTime,
+      remaks: `${userId} last logged-in on ${currentDateTime}`,
     };
 
     const accessToken = jwt.sign(payload, secret, {
@@ -314,7 +349,9 @@ export class UserValidationController {
         },
       },
     })
-    credentials: {userId: string},
+    credentials: {
+      userId: string;
+    },
   ): Promise<object | void> {
     const userId = credentials.userId?.trim();
 
@@ -329,7 +366,7 @@ export class UserValidationController {
     });
 
     if (tokens.length === 0) {
-      return this.response.status(400).send({
+      return this.response.status(200).send({
         message: 'No such user exist.',
       });
     }
@@ -358,7 +395,9 @@ export class UserValidationController {
         },
       },
     })
-    credentials: {userId: string},
+    credentials: {
+      userId: string;
+    },
   ): Promise<object | void> {
     const userId = credentials.userId?.trim();
 
@@ -369,9 +408,7 @@ export class UserValidationController {
     }
 
     const ipAddress =
-      this.request.ip ??
-      this.request.socket?.remoteAddress ??
-      'unknown';
+      this.request.ip ?? this.request.socket?.remoteAddress ?? 'unknown';
 
     let deviceId: string;
 
@@ -382,20 +419,36 @@ export class UserValidationController {
         message: 'Device not identified',
       });
     }
-
-    const matchingRecords = await this.refreshTokenMRepository.find({
-      where: {userId, ipAddress, deviceId},
-      limit: 1,
+    const tx = await this.dataSource.beginTransaction({
+      isolationLevel: IsolationLevel.READ_COMMITTED,
     });
 
-    if (matchingRecords.length === 0) {
-      return this.response.status(400).send({
-        message: 'Device not identified',
-      });
+    try {
+      const matchingRecords = await this.refreshTokenMRepository.find(
+        {
+          where: {userId, ipAddress, deviceId},
+          limit: 1,
+        },
+        {transaction: tx},
+      );
+
+      if (matchingRecords.length === 0) {
+        await tx.rollback();
+        return this.response.status(400).send({
+          message: 'Device not identified',
+        });
+      }
+
+      await this.refreshTokenMRepository.deleteAll(
+        {userId},
+        {transaction: tx},
+      );
+
+      await tx.commit();
+    } catch (error) {
+      await tx.rollback();
+      throw error;
     }
-
-    await this.refreshTokenMRepository.deleteAll({userId});
-
     return this.response.status(200).send({
       message: 'Success!',
     });
@@ -416,7 +469,9 @@ export class UserValidationController {
         },
       },
     })
-    credentials: {userId: string},
+    credentials: {
+      userId: string;
+    },
   ): Promise<object | void> {
     const userId = credentials.userId?.trim();
 
@@ -427,9 +482,7 @@ export class UserValidationController {
     }
 
     const ipAddress =
-      this.request.ip ??
-      this.request.socket?.remoteAddress ??
-      'unknown';
+      this.request.ip ?? this.request.socket?.remoteAddress ?? 'unknown';
 
     let deviceId: string;
 
@@ -441,26 +494,39 @@ export class UserValidationController {
       });
     }
 
-    const matchingRecords = await this.refreshTokenMRepository.find({
-      where: {userId, ipAddress, deviceId},
-      limit: 1,
+    const tx = await this.dataSource.beginTransaction({
+      isolationLevel: IsolationLevel.READ_COMMITTED,
     });
 
-    if (matchingRecords.length === 0) {
-      return this.response.status(400).send({
-        message: 'Device not identified',
-      });
+    try {
+      const matchingRecords = await this.refreshTokenMRepository.find(
+        {
+          where: {userId, ipAddress, deviceId},
+          limit: 1,
+        },
+        {transaction: tx},
+      );
+
+      if (matchingRecords.length === 0) {
+        await tx.rollback();
+        return this.response.status(400).send({
+          message: 'Device not identified',
+        });
+      }
+
+      await this.refreshTokenMRepository.deleteAll(
+        {userId, ipAddress, deviceId},
+        {transaction: tx},
+      );
+
+      await tx.commit();
+    } catch (error) {
+      await tx.rollback();
+      throw error;
     }
 
-    await this.refreshTokenMRepository.deleteAll({
-      userId,
-      ipAddress,
-      deviceId,
-    });
+    return this.response.status(200).send({message: 'Success!'});
 
-    return this.response.status(200).send({
-      message: 'Success!',
-    });
   }
   @get('/decodeRefreshAndAccessToken')
   decodeRefreshAndAccessToken(

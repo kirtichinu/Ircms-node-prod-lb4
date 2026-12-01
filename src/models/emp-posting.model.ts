@@ -6,73 +6,203 @@ import {Entity, model, property} from '@loopback/repository';
 
 @model({settings: {postgresql: {schema: 'ircms', table: 'emp_posting'}}})
 export class EmpPosting extends Entity {
-  @property({type: 'string', id: true, required: true, postgresql: {columnName: 'emp_no', dataType: 'character varying', dataLength: 20}})
+  @property({
+    type: 'string',
+    id: true,
+    required: true,
+    postgresql: {
+      columnName: 'emp_no',
+      dataType: 'character varying',
+      dataLength: 20,
+    },
+  })
   empNo: string;
 
-  @property({type: 'string', required: true, postgresql: {columnName: 'post_code', dataType: 'character varying', dataLength: 20}})
+  @property({
+    type: 'string',
+    required: true,
+    postgresql: {
+      columnName: 'post_code',
+      dataType: 'character varying',
+      dataLength: 20,
+    },
+  })
   postCode: string;
 
-  @property({type: 'date', required: true, postgresql: {columnName: 'from_dt', dataType: 'date'}})
+  @property({
+    type: 'date',
+    required: true,
+    postgresql: {columnName: 'from_dt', dataType: 'date'},
+  })
   fromDt: string;
 
   @property({type: 'date', postgresql: {columnName: 'to_dt', dataType: 'date'}})
   toDt?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'posting_status', dataType: 'character varying', dataLength: 5}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'posting_status',
+      dataType: 'character varying',
+      dataLength: 5,
+    },
+  })
   postingStatus?: string;
 
-  @property({type: 'number', postgresql: {columnName: 'emp_posting_counter', dataType: 'numeric'}})
+  @property({
+    type: 'number',
+    postgresql: {columnName: 'emp_posting_counter', dataType: 'numeric'},
+  })
   empPostingCounter?: number;
 
-  @property({type: 'number', postgresql: {columnName: 'post_holder_counter', dataType: 'numeric'}})
+  @property({
+    type: 'number',
+    postgresql: {columnName: 'post_holder_counter', dataType: 'numeric'},
+  })
   postHolderCounter?: number;
 
-  @property({type: 'string', postgresql: {columnName: 'post_full_desc', dataType: 'character varying', dataLength: 100}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'post_full_desc',
+      dataType: 'character varying',
+      dataLength: 100,
+    },
+  })
   postFullDesc?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'org_nm', dataType: 'character varying', dataLength: 20}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'org_nm',
+      dataType: 'character varying',
+      dataLength: 20,
+    },
+  })
   orgNm?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'org_unit', dataType: 'character varying', dataLength: 20}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'org_unit',
+      dataType: 'character varying',
+      dataLength: 20,
+    },
+  })
   orgUnit?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'location', dataType: 'character varying', dataLength: 50}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'location',
+      dataType: 'character varying',
+      dataLength: 50,
+    },
+  })
   location?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'remarks', dataType: 'character varying', dataLength: 2000}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'remarks',
+      dataType: 'character varying',
+      dataLength: 2000,
+    },
+  })
   remarks?: string;
 
-  @property({type: 'date', postgresql: {columnName: 'issue_dt', dataType: 'date'}})
+  @property({
+    type: 'date',
+    postgresql: {columnName: 'issue_dt', dataType: 'date'},
+  })
   issueDt?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'rlv_order_no', dataType: 'character varying', dataLength: 100}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'rlv_order_no',
+      dataType: 'character varying',
+      dataLength: 100,
+    },
+  })
   rlvOrderNo?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'jng_order_no', dataType: 'character varying', dataLength: 100}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'jng_order_no',
+      dataType: 'character varying',
+      dataLength: 100,
+    },
+  })
   jngOrderNo?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'entry_flag', dataType: 'character', dataLength: 1}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'entry_flag',
+      dataType: 'character',
+      dataLength: 1,
+    },
+  })
   entryFlag?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'user_id', dataType: 'character varying', dataLength: 15}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'user_id',
+      dataType: 'character varying',
+      dataLength: 15,
+    },
+  })
   userId?: string;
 
-  @property({type: 'date', postgresql: {columnName: 'date_stamp', dataType: 'date'}})
+  @property({
+    type: 'date',
+    postgresql: {columnName: 'date_stamp', dataType: 'date'},
+  })
   dateStamp?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'jng_day_part', dataType: 'character', dataLength: 2}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'jng_day_part',
+      dataType: 'character',
+      dataLength: 2,
+    },
+  })
   jngDayPart?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'rlv_user_id', dataType: 'character varying', dataLength: 15}})
+  @property({
+    type: 'string',
+    postgresql: {
+      columnName: 'rlv_user_id',
+      dataType: 'character varying',
+      dataLength: 15,
+    },
+  })
   rlvUserId?: string;
 
-  @property({type: 'date', postgresql: {columnName: 'rlv_date_stamp', dataType: 'date'}})
+  @property({
+    type: 'date',
+    postgresql: {columnName: 'rlv_date_stamp', dataType: 'date'},
+  })
   rlvDateStamp?: string;
 
-  @property({type: 'string', postgresql: {columnName: 'dk', dataType: 'numeric'}})
+  @property({
+    type: 'string',
+    postgresql: {columnName: 'dk', dataType: 'numeric'},
+  })
   dk?: string;
 
-  @property({type: 'number', postgresql: {columnName: 'achievement', dataType: 'character varying', dataLength: 500}})
+  @property({
+    type: 'number',
+    postgresql: {
+      columnName: 'achievement',
+      dataType: 'character varying',
+      dataLength: 500,
+    },
+  })
   achievement?: number;
 
   constructor(data?: Partial<EmpPosting>) {
