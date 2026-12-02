@@ -196,14 +196,14 @@ export class EmpPosting extends Entity {
   dk?: string;
 
   @property({
-    type: 'number',
+    type: 'string',
     postgresql: {
       columnName: 'achievement',
       dataType: 'character varying',
       dataLength: 500,
     },
   })
-  achievement?: number;
+  achievement?: string;
 
   constructor(data?: Partial<EmpPosting>) {
     super(data);

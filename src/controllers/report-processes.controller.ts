@@ -99,6 +99,53 @@ export class ReportProcessesController {
     private postingStatusRepository: PostingStatusRepository,
 
   ) { }
+
+  private sendLegacyBadRequest(messageKey: string, message: string): Response {
+    return this.response.status(400).send({
+      [messageKey]: message,
+    });
+  }
+
+  private resolveCadre(queryCadre?: string): string {
+    const user = (
+      this.request as Request & {
+        user?: {cadre?: string};
+      }
+    ).user;
+    const cadre = queryCadre?.trim() ? queryCadre : user?.cadre;
+
+    if (typeof cadre !== 'string' || !cadre.trim()) {
+      throw new HttpErrors.BadRequest('cadre is required.');
+    }
+
+    return cadre;
+  }
+
+  private formatLocalDateTime(includeMillis = true): string {
+    const now = new Date();
+    const pad = (value: number, length = 2): string =>
+      String(value).padStart(length, '0');
+
+    const datePart =
+      `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
+      `${now.getHours()}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+
+    return includeMillis
+      ? `${datePart}.${pad(now.getMilliseconds(), 3)}`
+      : datePart;
+  }
+
+  private async executeFunctionScalar<T = unknown>(
+    sql: string,
+    column: string,
+    params: unknown[] = [],
+  ): Promise<T> {
+    const rows = (await this.dataSource.execute(sql, params)) as Array<
+      Record<string, unknown>
+    >;
+
+    return rows[0]?.[column] as T;
+  }
   @get('/empJoiningRecent')
   async empJoiningRecent(): Promise<unknown[]> {
     const user = (
@@ -694,26 +741,23 @@ export class ReportProcessesController {
     @param.query.string('fromDate') fromDate: string,
     @param.query.string('toDate') toDate: string,
   ): Promise<unknown> {
-
     const isValidDate = (value: string): boolean => {
       const isoPattern =
         /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 
-      if (!isoPattern.test(value)) {
+      if (typeof value !== 'string' || !isoPattern.test(value)) {
         return false;
       }
 
-      const date = new Date(value);
+      const parsed = new Date(value);
       const datePart = value.slice(0, 10);
 
-      return (
-        !Number.isNaN(date.getTime()) &&
-        date.toISOString().slice(0, 10) >= datePart &&
-        datePart >= '1970-01-01'
-      );
+      return !Number.isNaN(parsed.getTime()) && datePart >= '1970-01-01';
     };
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Date().toLocaleDateString('en-CA', {
+      timeZone: 'Asia/Kolkata',
+    });
     const fromDateValue = new Date(fromDate).getTime();
     const toDateValue = new Date(toDate).getTime();
 
@@ -958,28 +1002,41 @@ export class ReportProcessesController {
 
     if (typeof cadre !== 'string' || !cadre.trim()) {
       throw new HttpErrors.BadRequest('cadre is required.');
-    } const yearIsNull = year === 'null';
+    }
 
+    const yearIsNull = year === undefined || year === null || year === 'null';
+    const normalizedFromDate =
+      fromDate === undefined || fromDate === null || fromDate === 'null'
+        ? null
+        : fromDate;
+    const normalizedToDate =
+      toDate === undefined || toDate === null || toDate === 'null'
+        ? null
+        : toDate;
+
+    // Match LB3 Joi.when('year', { is: Joi.not(null), then: Joi.allow(null), otherwise: ... })
     if (
-      (fromDate !== undefined &&
-        (!isValidIsoDate(fromDate) ||
-          fromDate < '1970-01-01' ||
-          fromDate > todayString)) ||
-      (toDate !== undefined &&
-        (!isValidIsoDate(toDate) ||
-          toDate > todayString ||
-          (fromDate !== undefined && toDate < fromDate)))
+      yearIsNull &&
+      ((normalizedFromDate !== null &&
+        (!isValidIsoDate(normalizedFromDate) ||
+          normalizedFromDate < '1970-01-01' ||
+          normalizedFromDate > todayString)) ||
+        (normalizedToDate !== null &&
+          (!isValidIsoDate(normalizedToDate) ||
+            normalizedToDate > todayString ||
+            (normalizedFromDate !== null &&
+              normalizedToDate < normalizedFromDate))))
     ) {
       throw new HttpErrors.BadRequest(
         'Provide valid ISO dates: fromDate must be on or after 1970-01-01, toDate must be on or after fromDate, and neither date can be in the future.',
       );
     }
 
-    const yearValue = yearIsNull ? null : (year ?? null);
+    const yearValue = year === 'null' ? null : (year ?? null);
 
     const result = (await this.dataSource.execute(
       'SELECT * FROM ircms.employee_retirement($1, $2, $3, $4)',
-      [yearValue, fromDate ?? null, toDate ?? null, cadre],
+      [yearValue, normalizedFromDate, normalizedToDate, cadre],
     )) as Array<Record<string, unknown>>;
 
     return result[0]?.employee_retirement ?? null;
@@ -987,7 +1044,7 @@ export class ReportProcessesController {
   @get('/nextPromotionGrade')
   async nextPromotionGrade(
     @param.query.string('currentGrade') currentGrade: string,
-  ): Promise<object> {
+  ): Promise<object | Response> {
     if (typeof currentGrade !== 'string' || !currentGrade.trim()) {
       throw new HttpErrors.BadRequest('currentGrade is required.');
     }
@@ -998,9 +1055,10 @@ export class ReportProcessesController {
       });
 
       if (currentGrades.length === 0) {
-        return this.response.status(400).send({
-          message2022: `Invalid Grade(${currentGrade})!`,
-        });
+        return this.sendLegacyBadRequest(
+          'message_2022',
+          `Invalid Grade(${currentGrade})!`,
+        );
       }
 
       const currentGradeDetails = currentGrades[0];
@@ -1318,12 +1376,7 @@ export class ReportProcessesController {
       throw new HttpErrors.BadRequest('cadre is required.');
     }
 
-    const result = await this.dataSource.execute(
-      'SELECT ircms.employee_list($1) AS employee_list',
-      [cadre],
-    );
-
-    return result[0]?.employee_list;
+    return this.dataSource.execute('SELECT ircms.employee_list($1)', [cadre]);
   }
 
   @get('/employeePromotionList')
@@ -1334,12 +1387,10 @@ export class ReportProcessesController {
       throw new HttpErrors.BadRequest('cadre is required.');
     }
 
-    const result = await this.dataSource.execute(
-      'SELECT ircms.employee_promotion_list($1) AS employee_promotion_list',
+    return this.dataSource.execute(
+      'SELECT ircms.employee_promotion_list($1)',
       [cadre],
     );
-
-    return result[0]?.employee_promotion_list;
   }
 
   @get('/organizationWisePosting')
@@ -1370,7 +1421,7 @@ export class ReportProcessesController {
     }
 
     const result1 = await this.dataSource.execute(
-      'SELECT ircms.organization_wise_posting1($1, $2) AS organization_wise_posting1',
+      'SELECT ircms.organization_wise_posting1($1, $2)',
       [loc, postCadre],
     );
 
@@ -1378,10 +1429,11 @@ export class ReportProcessesController {
 
     if (!(userType === 'U' && loc === location) &&
       !(lctnType === 'RB' && userType !== 'E')) {
-      result2 = await this.dataSource.execute(
-        'SELECT ircms.organization_wise_posting2($1, $2) AS organization_wise_posting2',
+      const rows2 = await this.dataSource.execute(
+        'SELECT ircms.organization_wise_posting2($1, $2)',
         [loc, postCadre],
       );
+      result2 = [rows2];
     }
 
     return {
@@ -1446,12 +1498,10 @@ export class ReportProcessesController {
       );
     }
 
-    const result = await this.dataSource.execute(
-      'SELECT ircms.employee_awaited_posting_list($1) AS employee_awaited_posting_list',
+    return this.dataSource.execute(
+      'SELECT ircms.employee_awaited_posting_list($1)',
       [user.cadre],
     );
-
-    return result[0]?.employee_awaited_posting_list;
   }
 
   @get('/employeeGradeJoiningList')
@@ -1474,12 +1524,10 @@ export class ReportProcessesController {
       throw new HttpErrors.BadRequest('group is required.');
     }
 
-    const result = await this.dataSource.execute(
-      'SELECT ircms.employee_grade_joining_list($1, $2) AS employee_grade_joining_list',
+    return this.dataSource.execute(
+      'SELECT ircms.employee_grade_joining_list($1, $2)',
       [user.cadre, group],
     );
-
-    return result[0]?.employee_grade_joining_list;
   }
 
   @get('/employeeDepLeaveTrngList')
@@ -1504,12 +1552,10 @@ export class ReportProcessesController {
       );
     }
 
-    const result = await this.dataSource.execute(
-      'SELECT ircms.employee_dep_leave_trng_list($1, $2) AS employee_dep_leave_trng_list',
+    return this.dataSource.execute(
+      'SELECT ircms.employee_dep_leave_trng_list($1, $2)',
       [option, user.location],
     );
-
-    return result[0]?.employee_dep_leave_trng_list;
   }
 
   @get('/employeeLocPrefList')
@@ -1532,12 +1578,10 @@ export class ReportProcessesController {
       throw new HttpErrors.BadRequest('locPref is required.');
     }
 
-    const result = await this.dataSource.execute(
-      'SELECT ircms.employee_loc_pref_list($1, $2) AS employee_loc_pref_list',
+    return this.dataSource.execute(
+      'SELECT ircms.employee_loc_pref_list($1, $2)',
       [user.cadre, locPref],
     );
-
-    return result[0]?.employee_loc_pref_list;
   }
 
   @get('/vacantPostList')
@@ -1558,12 +1602,10 @@ export class ReportProcessesController {
       );
     }
 
-    const result = await this.dataSource.execute(
-      'SELECT ircms.vacant_post_list($1, $2, $3) AS vacant_post_list',
+    return this.dataSource.execute(
+      'SELECT ircms.vacant_post_list($1, $2, $3)',
       [user.location, user.userType, user.cadre],
     );
-
-    return result[0]?.vacant_post_list;
   }
   @get('/cadrePosition')
   async cadrePosition(): Promise<unknown> {
@@ -1718,7 +1760,7 @@ export class ReportProcessesController {
           b.grp,
           b.sel_mode,
           b.batch,
-          DATE_PART('year', AGE(now(), c.from_dt)) AS "Years_Completed"
+          DATE_PART('year', AGE(now(), c.from_dt)) AS years_completed
         FROM ircms.gen_emp_m b, ircms.emp_posting c
         WHERE c.posting_status IN ('C', 'CP', 'DP', 'CL', 'CT')
           AND b.emp_id = c.emp_no
@@ -1746,7 +1788,7 @@ export class ReportProcessesController {
           b.grp,
           b.sel_mode,
           b.batch,
-          DATE_PART('year', AGE(now(), c.from_dt)) AS "Years_Completed"
+          DATE_PART('year', AGE(now(), c.from_dt)) AS years_completed
         FROM ircms.gen_emp_m b, ircms.emp_posting c
         WHERE c.posting_status IN ('C', 'CP', 'DP', 'CL', 'CT')
           AND b.emp_id = c.emp_no
@@ -1860,7 +1902,7 @@ export class ReportProcessesController {
       remarks?: string | null;
       dateStamp?: string;
     },
-  ): Promise<void> {
+  ): Promise<Response | void> {
     const authUser = (
       this.request as Request & {
         user?: {userid?: string};
@@ -1942,15 +1984,7 @@ export class ReportProcessesController {
 
     // Convert fromDate to YYYY-MM-DD.
     const formattedFromDate = fromDate.slice(0, 10);
-
-    // Format current timestamp as YYYY-MM-DD H:mm:ss.SSS.
-    const pad = (value: number, length = 2) =>
-      String(value).padStart(length, '0');
-
-    const currentDateTime =
-      `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
-      `${now.getHours()}:${pad(now.getMinutes())}:${pad(now.getSeconds())}.` +
-      `${pad(now.getMilliseconds(), 3)}`;
+    const currentDateTime = this.formatLocalDateTime();
 
     let transaction:
       Awaited<ReturnType<juggler.DataSource['beginTransaction']>> | undefined;
@@ -1977,11 +2011,10 @@ export class ReportProcessesController {
         await transaction.rollback();
         transactionCompleted = true;
 
-        const errorResponse: Record<string, string> = {};
-        errorResponse['message_2081'] =
-          `Posting details not matched (${postCode}/${empNo}/${formattedFromDate}).`;
-
-        throw new HttpErrors.BadRequest(JSON.stringify(errorResponse));
+        return this.sendLegacyBadRequest(
+          'message_2081',
+          `Posting details not matched (${postCode}/${empNo}/${formattedFromDate}).`,
+        );
       }
 
       const postingStatus = postingRecords[0].postingStatus;
@@ -1998,38 +2031,46 @@ export class ReportProcessesController {
         ? statusMap[postingStatus]
         : undefined;
 
-      if (postingStatus && !updatedPostingStatus) {
+      if (!updatedPostingStatus) {
         await transaction.rollback();
         transactionCompleted = true;
 
-        const errorResponse: Record<string, string> = {};
-        errorResponse['message_2083'] = 'Posting Not Found for Releiving.';
-        throw new HttpErrors.BadRequest(JSON.stringify(errorResponse));
+        return this.sendLegacyBadRequest(
+          'message_2083',
+          'Posting Not Found for Releiving.',
+        );
       }
 
-      const orderRecords = await this.orderMRepository.find(
-        {
-          where: {
-            orderNo: orderNo as string,
-            empNo,
-            issueDt: issueDate as string,
-          },
-        },
-        {transaction},
-      );
+      const hasOrderLookup =
+        typeof orderNo === 'string' &&
+        orderNo.trim() !== '' &&
+        typeof issueDate === 'string' &&
+        issueDate.trim() !== '';
+
+      const orderRecords = hasOrderLookup
+        ? await this.orderMRepository.find(
+            {
+              where: {
+                orderNo,
+                empNo,
+                issueDt: issueDate,
+              },
+            },
+            {transaction},
+          )
+        : [];
 
       if (
         orderRecords.length === 0 &&
-        !['CA', 'PA'].includes(postingStatus ?? '')
+        !['CA', 'PA'].includes(updatedPostingStatus)
       ) {
         await transaction.rollback();
         transactionCompleted = true;
 
-        const errorResponse: Record<string, string> = {};
-        errorResponse['message_2082'] =
-          'Emp no./Order no./Issue Date does not match with any record';
-
-        throw new HttpErrors.BadRequest(JSON.stringify(errorResponse));
+        return this.sendLegacyBadRequest(
+          'message_2082',
+          'Emp no./Order no./Issue Date does not match with any record',
+        );
       }
 
       const operations: Promise<unknown>[] = [];
@@ -2048,51 +2089,51 @@ export class ReportProcessesController {
         );
       }
 
-      operations.push(
-        this.orderMRepository.updateAll(
-          {
-            impDt,
-            ordStatus: 'JA',
-            remarks: remarks ?? undefined,
-            userId,
-            dateStamp: currentDateTime,
-          },
-          {
-            orderNo: orderNo as string,
-            empNo,
-            ordStatus: 'OP',
-          },
-          {transaction},
-        ),
-      );
-
-      if (updatedPostingStatus) {
+      if (typeof orderNo === 'string' && orderNo.trim() !== '') {
         operations.push(
-          this.empPostingRepository.updateAll(
+          this.orderMRepository.updateAll(
             {
-              postingStatus: updatedPostingStatus,
-              toDt: impDt,
-              issueDt: issueDate ?? undefined,
-              rlvOrderNo: orderNo ?? undefined,
-              rlvDateStamp: currentDateTime,
-              rlvUserId: userId,
+              impDt,
+              ordStatus: 'JA',
+              remarks: remarks ?? undefined,
+              userId,
+              dateStamp: currentDateTime,
             },
             {
-              postCode,
+              orderNo,
               empNo,
-              fromDt: formattedFromDate,
+              ordStatus: 'OP',
             },
             {transaction},
           ),
         );
       }
 
+      operations.push(
+        this.empPostingRepository.updateAll(
+          {
+            postingStatus: updatedPostingStatus,
+            toDt: impDt,
+            issueDt: issueDate ?? undefined,
+            rlvOrderNo: orderNo ?? undefined,
+            rlvDateStamp: currentDateTime,
+            rlvUserId: userId,
+          },
+          {
+            postCode,
+            empNo,
+            fromDt: formattedFromDate,
+          },
+          {transaction},
+        ),
+      );
+
       await Promise.all(operations);
 
       await transaction.commit();
       transactionCompleted = true;
 
-      this.response.status(200).send({
+      return this.response.status(200).send({
         message: 'Success!',
       });
     } catch (error) {
@@ -2116,7 +2157,7 @@ export class ReportProcessesController {
       remarks: string;
       dateStamp: string;
     },
-  ): Promise<object> {
+  ): Promise<object | Response> {
     const authUser = (
       this.request as Request & {
         user?: {userid?: string};
@@ -2186,12 +2227,9 @@ export class ReportProcessesController {
         await transaction.rollback();
         transactionCompleted = true;
 
-        const errorResponse: Record<string, string> = {};
-        errorResponse['message_2019'] =
-          'Emp no./Order no./Issue Date does not match with any record';
-
-        throw new HttpErrors.BadRequest(
-          JSON.stringify(errorResponse),
+        return this.sendLegacyBadRequest(
+          'message_2019',
+          'Emp no./Order no./Issue Date does not match with any record',
         );
       }
 
@@ -2231,17 +2269,19 @@ export class ReportProcessesController {
       data: Record<string, unknown>[][];
       dataHeading: string[];
     },
-  ): Promise<void> {
+  ): Promise<Response | void> {
     const {csvName, data, dataHeading} = body;
 
     if (!Array.isArray(data) || data.length === 0) {
-      throw new HttpErrors.BadRequest(
+      return this.sendLegacyBadRequest(
+        'message_1174',
         'Data not to be blank or undefined!',
       );
     }
 
     if (!Array.isArray(dataHeading) || data.length !== dataHeading.length) {
-      throw new HttpErrors.BadRequest(
+      return this.sendLegacyBadRequest(
+        'message_1175',
         'Data length and dataHeading length is not matched!',
       );
     }
@@ -2251,7 +2291,8 @@ export class ReportProcessesController {
       !csvName.trim() ||
       !/^[a-zA-Z0-9_-]+$/.test(csvName)
     ) {
-      throw new HttpErrors.BadRequest(
+      return this.sendLegacyBadRequest(
+        'message_1176',
         'fileName not to be blank or undefined!',
       );
     }
@@ -2538,7 +2579,9 @@ export class ReportProcessesController {
   }
 
   @get('/employeesToBePosted')
-  async employeesToBePosted(): Promise<unknown> {
+  async employeesToBePosted(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
     const user = (this.request as Request & {
       user?: {
         location?: string;
@@ -2549,7 +2592,7 @@ export class ReportProcessesController {
 
     const lctnType = user?.location;
     const userType = user?.userType;
-    const cadre = user?.cadre;
+    const cadre = queryCadre?.trim() ? queryCadre : user?.cadre;
 
     if (!lctnType || !userType || !cadre) {
       throw new HttpErrors.BadRequest('Invalid user details.');
@@ -2565,7 +2608,7 @@ export class ReportProcessesController {
   async downloadImage(
     @requestBody()
     body: {empId: string},
-  ): Promise<string> {
+  ): Promise<string | Response> {
     const {empId} = body;
 
     if (typeof empId !== 'string' || !empId.trim()) {
@@ -2577,7 +2620,8 @@ export class ReportProcessesController {
     });
 
     if (records.length === 0 || !records[0].photo) {
-      throw new HttpErrors.BadRequest(
+      return this.sendLegacyBadRequest(
+        'message_2018',
         'Emp id does not match with any record',
       );
     }
@@ -2602,7 +2646,7 @@ export class ReportProcessesController {
       location?: string | null;
       orgUnit?: string | null;
     },
-  ): Promise<{message: string}> {
+  ): Promise<{message: string} | Response> {
     const {
       empNo, postCode, fromDate, postFullDesc, orgNm,
       jngDayPart, remarks, postingStatus,
@@ -2625,6 +2669,7 @@ export class ReportProcessesController {
       throw new HttpErrors.Unauthorized('User not authenticated.');
     }
 
+    const currentDateTime = this.formatLocalDateTime();
     let transaction;
 
     try {
@@ -2643,7 +2688,10 @@ export class ReportProcessesController {
       );
 
       if (employeePostings.length > 0 && postingStatus !== 'CA') {
-        throw new HttpErrors.BadRequest(
+        await transaction.rollback();
+        transaction = undefined;
+        return this.sendLegacyBadRequest(
+          'message_2080',
           `Employee(${empNo}) is already posted with status(${employeePostings[0].postingStatus})!`,
         );
       }
@@ -2659,7 +2707,10 @@ export class ReportProcessesController {
       );
 
       if (postRecords.length > 0) {
-        throw new HttpErrors.BadRequest(
+        await transaction.rollback();
+        transaction = undefined;
+        return this.sendLegacyBadRequest(
+          'message_2011',
           `Post(${postRecords[0].postFullDesc}) is not vacant. Employee(${postRecords[0].empNo}) is already posted as ${postRecords[0].postFullDesc} with status(${postRecords[0].postingStatus})!`,
         );
       }
@@ -2678,7 +2729,10 @@ export class ReportProcessesController {
           orgUnit = postMaster[0].orgUnit ?? '';
         }
       } else if (postingStatus !== 'DP') {
-        throw new HttpErrors.BadRequest(
+        await transaction.rollback();
+        transaction = undefined;
+        return this.sendLegacyBadRequest(
+          'message_1906',
           `Invalid positing status(${postingStatus})!`,
         );
       }
@@ -2700,7 +2754,7 @@ export class ReportProcessesController {
             {
               ordStatus: 'CL',
               userId,
-              dateStamp: new Date().toISOString(),
+              dateStamp: currentDateTime,
             },
             {empNo},
             {transaction},
@@ -2751,7 +2805,7 @@ export class ReportProcessesController {
           location,
           orgUnit,
           userId,
-          dateStamp: new Date().toISOString(),
+          dateStamp: currentDateTime,
         },
         {transaction},
       );
@@ -2955,7 +3009,7 @@ export class ReportProcessesController {
       lctnDetail?: string;
       purpose?: string;
     },
-  ): Promise<{message: string}> {
+  ): Promise<{message: string} | Response> {
     const {
       empNo, oldTrngName, newTrngName,
       oldFromDate, newFromDate,
@@ -3002,13 +3056,16 @@ export class ReportProcessesController {
       );
 
       if (records.length === 0) {
-        throw new HttpErrors.BadRequest(
+        await transaction.rollback();
+        transaction = undefined;
+        return this.sendLegacyBadRequest(
+          'message_2017',
           'Emp no./trng name/from Date does not match with any record',
         );
       }
 
       const maxRows = await this.dataSource.execute(
-        `SELECT sl_no AS "slno"
+        `SELECT sl_no AS "slNo"
          FROM ircms.emp_training_info
          WHERE emp_ruid_no = $1
          ORDER BY
@@ -3034,7 +3091,7 @@ export class ReportProcessesController {
           lctnDtl: lctnDetail ?? oldRecord.lctnDtl,
           purp: purpose ?? oldRecord.purp,
           updateUser: userId,
-          updateDate: new Date().toISOString(),
+          updateDate: this.formatLocalDateTime(false),
           slNo,
         },
         {
@@ -3143,7 +3200,7 @@ export class ReportProcessesController {
       dtls: string;
       action: string;
     },
-  ): Promise<{message: string}> {
+  ): Promise<{message: string} | Response> {
     const {empCode, fcCode, dtls, action} = body;
 
     if (
@@ -3173,12 +3230,15 @@ export class ReportProcessesController {
         {transaction},
       );
 
-      const timestamp = new Date().toISOString();
+      const timestamp = this.formatLocalDateTime(false);
       const normalizedAction = action.toUpperCase();
 
       if (normalizedAction === 'EDIT') {
         if (records.length === 0) {
-          throw new HttpErrors.BadRequest(
+          await transaction.rollback();
+          transaction = undefined;
+          return this.sendLegacyBadRequest(
+            'message_2016',
             'Emp code/fc code does not match with any record',
           );
         }
@@ -3217,7 +3277,7 @@ export class ReportProcessesController {
       desg?: string;
       grpFlag?: string;
     },
-  ): Promise<{message: string}> {
+  ): Promise<{message: string} | Response> {
     const {
       empRuidNo, oldAwdName, newAwdName,
       oldRcptDt, newRcptDt,
@@ -3263,7 +3323,10 @@ export class ReportProcessesController {
       );
 
       if (records.length === 0) {
-        throw new HttpErrors.BadRequest(
+        await transaction.rollback();
+        transaction = undefined;
+        return this.sendLegacyBadRequest(
+          'message_2015',
           'empRuidNo /awd name/rcpt Date does not match with any record',
         );
       }
@@ -3292,7 +3355,7 @@ export class ReportProcessesController {
           desg: desg ?? records[0].desg,
           grpFlag: grpFlag ?? records[0].grpFlag,
           userId,
-          dateStamp: new Date().toISOString(),
+          dateStamp: this.formatLocalDateTime(false),
           slNo,
         },
         {
@@ -3405,7 +3468,7 @@ export class ReportProcessesController {
       instNm?: string;
       instLctn?: string;
     },
-  ): Promise<{message: string}> {
+  ): Promise<{message: string} | Response> {
     const {
       ruidNo, oldCourseName, newCourseName,
       studyArea, frmDt, toDt, instNm, instLctn,
@@ -3440,7 +3503,10 @@ export class ReportProcessesController {
       );
 
       if (records.length === 0) {
-        throw new HttpErrors.BadRequest(
+        await transaction.rollback();
+        transaction = undefined;
+        return this.sendLegacyBadRequest(
+          'message_2014',
           'ruid No. /course name does not match with any record',
         );
       }
@@ -3468,7 +3534,7 @@ export class ReportProcessesController {
           instNm: instNm ?? records[0].instNm,
           instLctn: instLctn ?? records[0].instLctn,
           updateUser: userId,
-          updateDate: new Date().toISOString(),
+          updateDate: this.formatLocalDateTime(false),
           slNo,
         },
         {ruidNo, courseName: oldCourseName},
@@ -3598,9 +3664,9 @@ export class ReportProcessesController {
       orgUnit?: string | null;
       location?: string | null;
       remarks?: string | null;
-      achievement?: number | null;
+      achievement?: string | null;
     },
-  ): Promise<object> {
+  ): Promise<object | Response> {
     const {
       empNo,
       dk,
@@ -3665,7 +3731,9 @@ export class ReportProcessesController {
       );
 
       if (postingRecords.length === 0) {
-        throw new HttpErrors.BadRequest('Invalid record!');
+        await transaction.rollback();
+        transaction = undefined;
+        return this.sendLegacyBadRequest('message_1908', 'Invalid record!');
       }
 
       const statusRecords = await this.postingStatusRepository.find(
@@ -3674,7 +3742,10 @@ export class ReportProcessesController {
       );
 
       if (statusRecords.length === 0) {
-        throw new HttpErrors.BadRequest(
+        await transaction.rollback();
+        transaction = undefined;
+        return this.sendLegacyBadRequest(
+          'message_1909',
           `Invalid positing status(${postingStatus})!`,
         );
       }
@@ -3685,7 +3756,10 @@ export class ReportProcessesController {
       );
 
       if (postRecords.length === 0) {
-        throw new HttpErrors.BadRequest(
+        await transaction.rollback();
+        transaction = undefined;
+        return this.sendLegacyBadRequest(
+          'message_1910',
           `Invalid post Code(${newPostCode})!`,
         );
       }
@@ -3701,15 +3775,18 @@ export class ReportProcessesController {
       );
 
       if (organisationRecords.length === 0) {
-        throw new HttpErrors.BadRequest(
+        await transaction.rollback();
+        transaction = undefined;
+        return this.sendLegacyBadRequest(
+          'message_1911',
           `Invalid Organisation(${orgNm})!`,
         );
       }
 
       await this.empPostingRepository.updateAll(
         {
-          fromDt: fromDate.toISOString().slice(0, 10),
-          toDt: endDate.toISOString().slice(0, 10),
+          fromDt: newFromDt.slice(0, 10),
+          toDt: toDt.slice(0, 10),
           postingStatus,
           postFullDesc,
           orgNm,
@@ -3718,7 +3795,7 @@ export class ReportProcessesController {
           remarks: remarks ?? postingRecords[0].remarks,
           achievement: achievement ?? postingRecords[0].achievement,
           userId,
-          dateStamp: new Date().toISOString(),
+          dateStamp: this.formatLocalDateTime(),
         },
         {empNo, dk: String(dk)},
         {transaction},
@@ -3748,7 +3825,7 @@ export class ReportProcessesController {
       location?: string | null;
       orgUnit?: string | null;
     },
-  ): Promise<object> {
+  ): Promise<object | Response> {
     const {
       empNo,
       postCode,
@@ -3832,10 +3909,11 @@ export class ReportProcessesController {
 
       if (statusRecords.length === 0) {
         await transaction.rollback();
-        this.response.status(400).send({
-          message1906: `Invalid positing status(${postingStatus})!`,
-        });
-        return {};
+        transaction = undefined;
+        return this.sendLegacyBadRequest(
+          'message_1906',
+          `Invalid positing status(${postingStatus})!`,
+        );
       }
 
       const postRecords = await this.genPostMRepository.find(
@@ -3857,8 +3935,8 @@ export class ReportProcessesController {
         {
           empNo,
           postCode,
-          fromDt: startDate.toISOString().slice(0, 10),
-          toDt: endDate.toISOString().slice(0, 10),
+          fromDt: fromDt.slice(0, 10),
+          toDt: toDt.slice(0, 10),
           postingStatus,
           postFullDesc,
           orgNm,
@@ -3866,7 +3944,7 @@ export class ReportProcessesController {
           location: finalLocation,
           orgUnit: finalOrgUnit,
           userId,
-          dateStamp: new Date().toISOString().slice(0, 10),
+          dateStamp: this.formatLocalDateTime(),
         },
         {transaction},
       );
@@ -4088,10 +4166,10 @@ export class ReportProcessesController {
     const postedRows = (await this.dataSource.execute(
       'SELECT * FROM ircms.organization_wise_posting_new($1, $2);',
       [postCadre, location],
-    )) as Array<{organizationwisepostingnew: unknown}>;
+    )) as Array<{['organization_wise_posting_new']: unknown}>;
 
     const employeesPostedAndContactDetails = [
-      postedRows[0].organizationwisepostingnew,
+      postedRows[0]?.organization_wise_posting_new,
     ];
 
     // 2. Employees on leave
@@ -4348,10 +4426,10 @@ export class ReportProcessesController {
       if (existing.length === 0) {
         await transaction.rollback();
 
-        this.response.status(400).send({
-          message2013:
-            'Emp no./trng name/from Date does not match with any record',
-        });
+        this.sendLegacyBadRequest(
+          'message_2013',
+          'Emp no./trng name/from Date does not match with any record',
+        );
         return;
       }
 
@@ -4370,6 +4448,467 @@ export class ReportProcessesController {
       await transaction.rollback();
       throw error;
     }
+  }
+
+  @get('/getSkillCategoryWithSkills')
+  async getSkillCategoryWithSkills(): Promise<unknown> {
+    return this.executeFunctionScalar(
+      'SELECT ircms.get_skill_category_with_skills()',
+      'get_skill_category_with_skills',
+    );
+  }
+
+  @get('/getIrsmeDashboard')
+  async getIrsmeDashboard(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_dashboard($1)',
+      'get_irsme_dashboard',
+      [cadre],
+    );
+  }
+
+  @get('/getIrsmeOfficerList')
+  async getIrsmeOfficerList(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_officer_list($1)',
+      'get_irsme_officer_list',
+      [cadre],
+    );
+  }
+
+  @get('/getGroupAOfficerList')
+  async getGroupAOfficerList(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_group_a_officer_list($1)',
+      'get_group_a_officer_list',
+      [cadre],
+    );
+  }
+
+  @get('/getGroupBOfficerList')
+  async getGroupBOfficerList(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_group_b_officer_list($1)',
+      'get_group_b_officer_list',
+      [cadre],
+    );
+  }
+
+  @get('/getIrsmeVacantPostDetails')
+  async getIrsmeVacantPostDetails(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_vacant_post_details($1)',
+      'get_irsme_vacant_post_details',
+      [cadre],
+    );
+  }
+
+  @get('/getIrsmeGroupASourceList')
+  async getIrsmeGroupASourceList(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_group_a_source_list($1)',
+      'get_irsme_group_a_source_list',
+      [cadre],
+    );
+  }
+
+  @get('/getIrsmeGroupASourceListByMode')
+  async getIrsmeGroupASourceListByMode(
+    @param.query.string('pSelMode') pSelMode: string,
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    if (typeof pSelMode !== 'string' || !pSelMode.trim()) {
+      throw new HttpErrors.BadRequest('pSelMode is required.');
+    }
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_group_a_source_list($1, $2)',
+      'get_irsme_group_a_source_list',
+      [cadre, pSelMode],
+    );
+  }
+
+  @get('/getIrsmeWaitingForPosting')
+  async getIrsmeWaitingForPosting(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_waiting_for_posting($1)',
+      'get_irsme_waiting_for_posting',
+      [cadre],
+    );
+  }
+
+  @get('/getIrsmeToBeRelieved')
+  async getIrsmeToBeRelieved(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_to_be_relieved($1)',
+      'get_irsme_to_be_relieved',
+      [cadre],
+    );
+  }
+
+  @get('/getIrsmeOnDeputation')
+  async getIrsmeOnDeputation(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_on_deputation($1)',
+      'get_irsme_on_deputation',
+      [cadre],
+    );
+  }
+
+  @get('/getIrsmeVacantPosts')
+  async getIrsmeVacantPosts(
+    @param.query.string('cadre') queryCadre?: string,
+    @param.query.string('pRailway') pRailway?: string,
+    @param.query.string('pGrade') pGrade?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    if (
+      (pRailway !== undefined && !pRailway.trim()) ||
+      (pGrade !== undefined && !pGrade.trim())
+    ) {
+      throw new HttpErrors.BadRequest(
+        'pRailway and pGrade must be non-empty strings when provided.',
+      );
+    }
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_vacant_posts($1, $2, $3)',
+      'get_irsme_vacant_posts',
+      [cadre, pRailway ?? null, pGrade ?? null],
+    );
+  }
+
+  @get('/getIrsmeRetirementDetails')
+  async getIrsmeRetirementDetails(
+    @param.query.string('pMonth') pMonth: string,
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    if (typeof pMonth !== 'string' || !pMonth.trim()) {
+      throw new HttpErrors.BadRequest('pMonth is required.');
+    }
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_retirement_details($1, $2)',
+      'get_irsme_retirement_details',
+      [cadre, pMonth],
+    );
+  }
+
+  @get('/getIrsmeBirthdayDetails')
+  async getIrsmeBirthdayDetails(
+    @param.query.string('pType') pType: string,
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    if (typeof pType !== 'string' || !pType.trim()) {
+      throw new HttpErrors.BadRequest('pType is required.');
+    }
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_birthday_details($1, $2)',
+      'get_irsme_birthday_details',
+      [cadre, pType],
+    );
+  }
+
+  @get('/getIrsmeNodalLoginActivity')
+  async getIrsmeNodalLoginActivity(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_nodal_login_activity($1)',
+      'get_irsme_nodal_login_activity',
+      [cadre],
+    );
+  }
+
+  @get('/getIrsmeLeaveTraining')
+  async getIrsmeLeaveTraining(
+    @param.query.string('pRailway') pRailway: string,
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    if (typeof pRailway !== 'string' || !pRailway.trim()) {
+      throw new HttpErrors.BadRequest('pRailway is required.');
+    }
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_leave_training($1, $2)',
+      'get_irsme_leave_training',
+      [cadre, pRailway],
+    );
+  }
+
+  @get('/getIrsmeJsAsOfficers')
+  async getIrsmeJsAsOfficers(
+    @param.query.string('pRailway') pRailway: string,
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    if (typeof pRailway !== 'string' || !pRailway.trim()) {
+      throw new HttpErrors.BadRequest('pRailway is required.');
+    }
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_js_as_officers($1, $2)',
+      'get_irsme_js_as_officers',
+      [cadre, pRailway],
+    );
+  }
+
+  @get('/getIrsmeOfficerOnDeputation')
+  async getIrsmeOfficerOnDeputation(
+    @param.query.string('pGrade') pGrade: string,
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    if (typeof pGrade !== 'string' || !pGrade.trim()) {
+      throw new HttpErrors.BadRequest('pGrade is required.');
+    }
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_irsme_officer_on_deputation($1, $2)',
+      'get_irsme_officer_on_deputation',
+      [cadre, pGrade],
+    );
+  }
+
+  @get('/getEmployeeSkillHomeDashboard')
+  async getEmployeeSkillHomeDashboard(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    const rows = (await this.dataSource.execute(
+      'SELECT * FROM ircms.get_employee_skill_home_dashboard($1)',
+      [cadre],
+    )) as Array<Record<string, unknown>>;
+
+    return rows[0]
+      ? rows[0].get_employee_skill_home_dashboard
+      : {
+          success: true,
+          message: 'Employee skill home dashboard fetched successfully',
+          data: {},
+        };
+  }
+
+  @get('/getEmployeeSkillExperienceReport')
+  async getEmployeeSkillExperienceReport(
+    @param.query.string('skillId') skillId: string,
+    @param.query.string('experienceLevelId') experienceLevelId?: string,
+  ): Promise<unknown> {
+    const rawRailways = this.request.query.railways;
+
+    if (typeof skillId !== 'string' || !skillId.trim()) {
+      throw new HttpErrors.BadRequest('skillId is required.');
+    }
+
+    const parsedSkillId = Number(skillId);
+    if (!Number.isInteger(parsedSkillId)) {
+      throw new HttpErrors.BadRequest('skillId must be an integer.');
+    }
+
+    let normalizedExperienceLevelId: number | null = null;
+    if (
+      experienceLevelId !== undefined &&
+      experienceLevelId !== null &&
+      experienceLevelId !== ''
+    ) {
+      const parsedExpLevelId = Number(experienceLevelId);
+      if (!Number.isInteger(parsedExpLevelId)) {
+        throw new HttpErrors.BadRequest(
+          'experienceLevelId must be an integer.',
+        );
+      }
+      normalizedExperienceLevelId = parsedExpLevelId;
+    }
+
+    let normalizedRailways: string[];
+    if (
+      rawRailways === undefined ||
+      rawRailways === null ||
+      rawRailways === ''
+    ) {
+      normalizedRailways = ['ANY'];
+    } else if (typeof rawRailways === 'string') {
+      normalizedRailways = rawRailways
+        .split(',')
+        .map(item => item.trim())
+        .filter(item => item !== '');
+    } else if (
+      Array.isArray(rawRailways) &&
+      rawRailways.every(item => typeof item === 'string')
+    ) {
+      normalizedRailways = rawRailways as string[];
+    } else {
+      throw new HttpErrors.BadRequest(
+        'railways must be a string or an array of strings.',
+      );
+    }
+
+    const rows = (await this.dataSource.execute(
+      'SELECT * FROM ircms.get_employee_skill_experience_report($1, $2, $3)',
+      [parsedSkillId, normalizedExperienceLevelId, normalizedRailways],
+    )) as Array<Record<string, unknown>>;
+
+    return rows[0]
+      ? rows[0].get_employee_skill_experience_report
+      : {
+          success: true,
+          message: 'Employee skill experience report fetched successfully',
+          data: [],
+        };
+  }
+
+  @get('/getLocationProfileDashboard')
+  async getLocationProfileDashboard(
+    @param.query.string('crntOrg') crntOrg: string,
+  ): Promise<unknown> {
+    if (typeof crntOrg !== 'string' || !crntOrg.trim()) {
+      throw new HttpErrors.BadRequest('crntOrg is required.');
+    }
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_location_profile_dashboard($1)',
+      'get_location_profile_dashboard',
+      [crntOrg],
+    );
+  }
+
+  @get('/getEmployeesBySkillExperience')
+  async getEmployeesBySkillExperience(
+    @param.query.string('experienceLevelId') experienceLevelId: string,
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    if (typeof experienceLevelId !== 'string' || !experienceLevelId.trim()) {
+      throw new HttpErrors.BadRequest('experienceLevelId is required.');
+    }
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_employees_by_skill_experience($1, $2)',
+      'get_employees_by_skill_experience',
+      [experienceLevelId, cadre],
+    );
+  }
+
+  @get('/getSkillWiseEmployeeList')
+  async getSkillWiseEmployeeList(
+    @param.query.string('cadre') queryCadre?: string,
+    @param.query.string('skillId') skillId?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_skill_wise_employee_list($1, $2)',
+      'get_skill_wise_employee_list',
+      [cadre, skillId ?? null],
+    );
+  }
+
+  @get('/getEmployeeProfilePending')
+  async getEmployeeProfilePending(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_employee_profile_pending($1)',
+      'get_employee_profile_pending',
+      [cadre],
+    );
+  }
+
+  @get('/getEmployeeProfileCompleted')
+  async getEmployeeProfileCompleted(
+    @param.query.string('cadre') queryCadre?: string,
+  ): Promise<unknown> {
+    const cadre = this.resolveCadre(queryCadre);
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_employee_profile_completed($1)',
+      'get_employee_profile_completed',
+      [cadre],
+    );
+  }
+
+  @get('/getEmployeeSkillPosting')
+  async getEmployeeSkillPosting(
+    @param.query.string('empId') empId: string,
+  ): Promise<unknown> {
+    if (typeof empId !== 'string' || !empId.trim()) {
+      throw new HttpErrors.BadRequest('empId is required.');
+    }
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_employee_skill_posting($1)',
+      'get_employee_skill_posting',
+      [empId],
+    );
+  }
+
+  @get('/getCategoryWiseSkillEmployeeList')
+  async getCategoryWiseSkillEmployeeList(
+    @param.query.string('categoryId') categoryId: string,
+  ): Promise<unknown> {
+    if (typeof categoryId !== 'string' || !categoryId.trim()) {
+      throw new HttpErrors.BadRequest('categoryId is required.');
+    }
+
+    return this.executeFunctionScalar(
+      'SELECT * FROM ircms.get_category_wise_skill_employee_list($1)',
+      'get_category_wise_skill_employee_list',
+      [categoryId],
+    );
   }
 
 }

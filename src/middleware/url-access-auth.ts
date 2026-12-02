@@ -1,4 +1,6 @@
-const RAILWAY_BOARD_ONLY = new Set([
+import {posix as posixPath} from 'path';
+
+const RAILWAY_BOARD_ONLY = [
   '/api/ReportProcesses/addEmpAwardDetails',
   '/api/ReportProcesses/editAddFamilyConstraints',
   '/api/ReportProcesses/addEducationalQualificationsDetails',
@@ -42,9 +44,9 @@ const RAILWAY_BOARD_ONLY = new Set([
   '/api/ReportProcesses/employeesToBePosted',
   '/api/ReportProcesses/organizationWisePostingNew',
   '/api/functionalityProcesses/pendingRelievingAndCancelationOrder',
-]);
+];
 
-const RAILWAY_BOARD_AND_HQ = new Set([
+const RAILWAY_BOARD_AND_HQ = [
   '/api/ReportProcesses/employeePromotionList',
   '/api/functionalityProcesses/employeesToBePostedEndOfService',
   '/api/ReportProcesses/nextPosting',
@@ -66,7 +68,56 @@ const RAILWAY_BOARD_AND_HQ = new Set([
   '/api/ReportProcesses/employeeList',
   '/api/ReportProcesses/organizationWisePostingLocationList',
   '/api/ReportProcesses/postMasterList',
-]);
+];
+
+/**
+ * Expand legacy `/api/<Model>/<method>` rules so they also match the root-mounted
+ * LB4 controller paths without changing any frontend-facing URLs.
+ */
+function buildMatchedPathSet(legacyPaths: readonly string[]): Set<string> {
+  const expanded = new Set<string>();
+
+  for (const rawPath of legacyPaths) {
+    const normalized = rawPath.toLowerCase();
+    expanded.add(normalized);
+
+    if (normalized.startsWith('/api/')) {
+      const withoutApi = normalized.slice(4);
+      expanded.add(withoutApi);
+
+      if (
+        withoutApi.startsWith('/reportprocesses/') ||
+        withoutApi.startsWith('/functionalityprocesses/')
+      ) {
+        const leaf = `/${withoutApi.split('/').pop() ?? ''}`;
+        expanded.add(leaf);
+        expanded.add(`/api${leaf}`);
+      }
+    }
+  }
+
+  return expanded;
+}
+
+const RAILWAY_BOARD_ONLY_PATHS = buildMatchedPathSet(RAILWAY_BOARD_ONLY);
+const RAILWAY_BOARD_AND_HQ_PATHS = buildMatchedPathSet(RAILWAY_BOARD_AND_HQ);
+
+function normalizeRequestPath(requestPath: string): string {
+  const withoutQuery = requestPath.split('?')[0];
+  let decoded = withoutQuery;
+
+  try {
+    decoded = decodeURIComponent(withoutQuery);
+  } catch {
+    // Keep raw path when percent-encoding is malformed; fall through to normalization.
+  }
+
+  const collapsed = decoded.replace(/\\/g, '/').replace(/\/+/g, '/');
+  const resolved = posixPath.normalize(collapsed.startsWith('/') ? collapsed : `/${collapsed}`);
+  const trimmed = resolved.replace(/\/+$/, '') || '/';
+
+  return trimmed.toLowerCase();
+}
 
 export interface AuthorizationPayload {
   userType: string;
@@ -77,17 +128,11 @@ export function checkUrlAccess(
   requestPath: string,
   token: AuthorizationPayload,
 ): boolean {
-  // Ignore query parameters when matching the legacy URL rules.
-  const path = requestPath.split('?')[0].replace(/\/+$/, '') || '/';
-
-  // LB3 used /api/... paths. LB4 controller paths may omit /api.
-  const legacyPath = path.startsWith('/api/')
-    ? path
-    : `/api${path === '/' ? '' : path}`;
+  const normalizedPath = normalizeRequestPath(requestPath);
 
   // Apply the second rule first because it overrides the first
   // for endpoints that appear in both legacy lists.
-  if (RAILWAY_BOARD_AND_HQ.has(legacyPath)) {
+  if (RAILWAY_BOARD_AND_HQ_PATHS.has(normalizedPath)) {
     return (
       token.userType === 'E' ||
       token.userType === 'U' ||
@@ -95,7 +140,7 @@ export function checkUrlAccess(
     );
   }
 
-  if (RAILWAY_BOARD_ONLY.has(legacyPath)) {
+  if (RAILWAY_BOARD_ONLY_PATHS.has(normalizedPath)) {
     return ['A', 'S', 'E'].includes(token.userType) && token.location === 'RB';
   }
 
